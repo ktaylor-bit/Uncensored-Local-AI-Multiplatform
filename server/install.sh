@@ -2,10 +2,28 @@
 # Installs the built server as a systemd service that starts on boot.
 # Run from the built folder (server/dist/uncensored-local-ai-server):
 #
-#   sudo ./install.sh
+#   sudo ./install.sh                          # address: http://<server-ip>:<port>/
+#   sudo ./install.sh --name socialpluslocalai # also http://socialpluslocalai.local/
+#   sudo ./install.sh --no-name                # stop announcing the name
 #
+# --name announces an extra network name for the web chat (via Avahi/mDNS)
+# without renaming the server itself. It is remembered in the config.
 # Re-running upgrades the program files and keeps your config and models.
 set -euo pipefail
+
+NEW_NAME=""; CLEAR_NAME=0
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --name) NEW_NAME="${2:-}"; shift 2 ;;
+    --name=*) NEW_NAME="${1#--name=}"; shift ;;
+    --no-name) CLEAR_NAME=1; shift ;;
+    *) echo "Unknown option: $1 (use --name <name> or --no-name)" >&2; exit 64 ;;
+  esac
+done
+NEW_NAME="${NEW_NAME%.local}"; NEW_NAME="$(printf '%s' "$NEW_NAME" | tr 'A-Z' 'a-z')"
+if [ -n "$NEW_NAME" ] && ! printf '%s' "$NEW_NAME" | grep -Eq '^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$'; then
+  echo "Invalid name \"$NEW_NAME\": use letters, numbers and dashes only." >&2; exit 64
+fi
 
 [ "$(id -u)" -eq 0 ] || { echo "Run with sudo: sudo $0" >&2; exit 1; }
 SRC="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -55,10 +73,19 @@ LOCAL_AI_API_KEY=$KEY
 
 # Used when a request has no system prompt of its own.
 LOCAL_AI_SYSTEM_PROMPT=
+
+# Extra network name for the web chat: NAME gives http://NAME.local/ (set with install.sh --name).
+LOCAL_AI_NAME=
 EOF
   chmod 600 "$CONF"
   echo "Created $CONF"
 fi
+
+# Remember --name / --no-name in the config (older configs lack the line).
+grep -q '^LOCAL_AI_NAME=' "$CONF" || printf '\n# Extra network name for the web chat: NAME gives http://NAME.local/ (set with install.sh --name).\nLOCAL_AI_NAME=\n' >> "$CONF"
+if [ -n "$NEW_NAME" ]; then sed -i "s/^LOCAL_AI_NAME=.*/LOCAL_AI_NAME=$NEW_NAME/" "$CONF"; fi
+if [ "$CLEAR_NAME" -eq 1 ]; then sed -i "s/^LOCAL_AI_NAME=.*/LOCAL_AI_NAME=/" "$CONF"; fi
+WEB_NAME="$(sed -n 's/^LOCAL_AI_NAME=//p' "$CONF" | tail -1)"
 
 cat > "/etc/systemd/system/$SVC.service" <<EOF
 [Unit]
@@ -85,8 +112,53 @@ PrivateTmp=true
 WantedBy=multi-user.target
 EOF
 
+# ── Network name (Avahi/mDNS alias, the server keeps its own hostname) ───────
+NAME_SVC="$SVC-name"
+if [ -n "$WEB_NAME" ]; then
+  if ! command -v avahi-publish >/dev/null 2>&1; then
+    if command -v apt-get >/dev/null 2>&1; then
+      echo "Installing Avahi (announces $WEB_NAME.local on your network)..."
+      DEBIAN_FRONTEND=noninteractive apt-get install -y avahi-daemon avahi-utils >/dev/null
+    else
+      echo "Install avahi-daemon and avahi-publish (avahi-tools / avahi-utils) with your package manager, then re-run." >&2
+      exit 1
+    fi
+  fi
+  systemctl enable --now avahi-daemon
+  cat > "$APP/announce-name.sh" <<'SCRIPT'
+#!/bin/sh
+# Announces LOCAL_AI_NAME.local -> this server's LAN address. systemd restarts it if it exits.
+ip="$(hostname -I 2>/dev/null | awk '{print $1}')"
+[ -n "$ip" ] || { echo "No network address yet"; exit 1; }
+echo "Announcing $LOCAL_AI_NAME.local -> $ip"
+exec avahi-publish -a -R "$LOCAL_AI_NAME.local" "$ip"
+SCRIPT
+  chmod 755 "$APP/announce-name.sh"
+  cat > "/etc/systemd/system/$NAME_SVC.service" <<UNIT
+[Unit]
+Description=Announce the Uncensored Local AI web chat name on the LAN
+After=avahi-daemon.service network-online.target
+Requires=avahi-daemon.service
+Wants=network-online.target
+
+[Service]
+User=$USER_NAME
+EnvironmentFile=$CONF
+ExecStart=$APP/announce-name.sh
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+else
+  systemctl disable --now "$NAME_SVC" 2>/dev/null || true
+  rm -f "/etc/systemd/system/$NAME_SVC.service"
+fi
+
 systemctl daemon-reload
 systemctl enable --now "$SVC"
+if [ -n "$WEB_NAME" ]; then systemctl enable "$NAME_SVC" && systemctl restart "$NAME_SVC"; fi
 
 IP="$(hostname -I 2>/dev/null | awk '{print $1}')"
 PORT="$(sed -n 's/^PORT=//p' "$CONF")"
@@ -96,5 +168,5 @@ echo "Installed and started. The first start downloads the model, which can take
 echo "  Follow progress:  sudo journalctl -u $SVC -f"
 echo "  Settings:         sudo nano $CONF   then   sudo systemctl restart $SVC"
 echo "  Web chat:         http://${IP:-<server-ip>}$SUFFIX/"
-systemctl is-active --quiet avahi-daemon 2>/dev/null && echo "                    http://$(hostname).local$SUFFIX/" || true
+if [ -n "$WEB_NAME" ]; then echo "                    http://$WEB_NAME.local$SUFFIX/"; fi
 echo "  API key:          sudo grep API_KEY $CONF"

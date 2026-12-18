@@ -43,6 +43,16 @@ The settings live in `/etc/uncensored-local-ai.conf`: model, port, threads, GPU 
 
 The installer generates an **API key**. Read it with `sudo grep API_KEY /etc/uncensored-local-ai.conf` and paste it into the web chat under **Settings → API key**. To let anyone on the LAN in, leave it empty.
 
+## Give the web chat a name
+
+```bash
+sudo ./install.sh --name socialpluslocalai
+```
+
+The web chat then also answers at `http://socialpluslocalai.local:4891/`, without renaming the server itself. The installer sets up Avahi (mDNS) for this. To drop the `:4891` too, set `PORT=80` in `/etc/uncensored-local-ai.conf` and re-run the installer. The service has permission to use port 80 without root.
+
+`.local` names work on iPhone, iPad, Mac, Windows 10/11 and most Linux desktops, but not on many Android phones. For those, name the server in your router, or use the IP address. To stop announcing the name, run `sudo ./install.sh --no-name`.
+
 ## Options
 
 | Option | Default | |

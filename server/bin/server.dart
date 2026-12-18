@@ -109,7 +109,8 @@ Future<void> main(List<String> argv) async {
     _log('  Web chat:  http://$ip$suffix/');
     _log('  API base:  http://$ip$suffix/v1');
   }
-  _log('  By name:   http://${Platform.localHostname}.local$suffix/  (needs avahi-daemon on this server)');
+  final name = Platform.environment['LOCAL_AI_NAME'] ?? '';
+  if (name.isNotEmpty) _log('  By name:   http://$name.local$suffix/');
   if (server.apiKey != null) _log('API key required on /v1 routes.');
 
   Future<void> shutdown(ProcessSignal s) async {
