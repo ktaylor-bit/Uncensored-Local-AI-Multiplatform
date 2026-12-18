@@ -114,7 +114,18 @@ EOF
 
 # ── Network name (Avahi/mDNS alias, the server keeps its own hostname) ───────
 NAME_SVC="$SVC-name"
-if [ -n "$WEB_NAME" ]; then
+# Avahi already announces the server's own hostname; publishing it again collides.
+SAME_AS_HOST=0
+[ -n "$WEB_NAME" ] && [ "$WEB_NAME" = "$(hostname | tr 'A-Z' 'a-z')" ] && SAME_AS_HOST=1
+if [ -n "$WEB_NAME" ] && [ "$SAME_AS_HOST" -eq 1 ]; then
+  echo "$WEB_NAME is this server's own name: Avahi announces it, no extra name service needed."
+  if ! command -v avahi-daemon >/dev/null 2>&1 && command -v apt-get >/dev/null 2>&1; then
+    DEBIAN_FRONTEND=noninteractive apt-get install -y avahi-daemon >/dev/null
+  fi
+  systemctl enable --now avahi-daemon
+  systemctl disable --now "$NAME_SVC" 2>/dev/null || true
+  rm -f "/etc/systemd/system/$NAME_SVC.service"
+elif [ -n "$WEB_NAME" ]; then
   if ! command -v avahi-publish >/dev/null 2>&1; then
     if command -v apt-get >/dev/null 2>&1; then
       echo "Installing Avahi (announces $WEB_NAME.local on your network)..."
@@ -158,7 +169,7 @@ fi
 
 systemctl daemon-reload
 systemctl enable --now "$SVC"
-if [ -n "$WEB_NAME" ]; then systemctl enable "$NAME_SVC" && systemctl restart "$NAME_SVC"; fi
+if [ -n "$WEB_NAME" ] && [ "$SAME_AS_HOST" -eq 0 ]; then systemctl enable "$NAME_SVC" && systemctl restart "$NAME_SVC"; fi
 
 IP="$(hostname -I 2>/dev/null | awk '{print $1}')"
 PORT="$(sed -n 's/^PORT=//p' "$CONF")"
