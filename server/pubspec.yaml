@@ -1,0 +1,20 @@
+name: local_ai_server
+description: Headless LAN server for Uncensored Local AI (OpenAI-compatible API + web chat UI).
+publish_to: 'none'
+version: 1.0.0
+
+environment:
+  sdk: ^3.9.0
+
+dependencies:
+  llamadart: 0.6.10
+  args: ^2.6.0
+  path: ^1.9.1
+
+hooks:
+  user_defines:
+    llamadart:
+      llamadart_native_backends:
+        platforms:
+          linux-x64: [cpu, vulkan]
+          linux-arm64: [cpu, vulkan]

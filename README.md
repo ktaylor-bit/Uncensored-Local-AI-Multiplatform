@@ -153,6 +153,10 @@ curl -N http://127.0.0.1:4891/v1/chat/completions \
 
 > **API Key:** Use `local` for any client that requires a non-empty key value.
 
+### Run it on a Linux server (headless, LAN)
+
+No screen needed: [`server/`](server/) builds a small server that runs the model with the same engine, serves the web chat to every device on your network, and exposes this same API. `./server/build.sh`, then `sudo ./install.sh` to run it as a service. See [server/README.md](server/README.md).
+
 ### Web Chat UI
 
 Open [`webui/index.html`](webui/) in any browser to chat with the model through the Local API Server, from the same device or from a computer on the same network. See [webui/README.md](webui/README.md).

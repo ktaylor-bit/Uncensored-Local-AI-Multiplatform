@@ -257,6 +257,8 @@
   function guessBaseUrl() {
     const qs = new URLSearchParams(location.search).get('api');
     if (qs) return qs.replace(/\/+$/, '');
+    // Served by server/ (the headless LAN server): the API is on this same origin.
+    if (window.LOCAL_AI_API) return window.LOCAL_AI_API;
     // When served from the device itself (e.g. http://192.168.1.5:8080), assume the API lives on the same host.
     if (location.protocol.startsWith('http') && location.hostname && location.hostname !== 'localhost')
       return `http://${location.hostname}:4891/v1`;
@@ -521,7 +523,7 @@
     thread.appendChild(el); scrollDown();
 
     controller = new AbortController(); setGenerating(true);
-    const started = performance.now(); let firstAt = 0, chunks = 0, raf = 0;
+    const started = performance.now(); let firstAt = 0, chunks = 0, raf = 0, realTokens = 0;
     const paint = () => { raf = 0; const stick = nearBottom(); body.innerHTML = renderAssistant(reply.content, true); body.classList.add('cursor'); if (stick) scrollDown(); };
 
     const payload = { model: modelId || 'local', messages: buildMessages({ messages: chat.messages.slice(0, -1) }), stream: true, temperature: +settings.temperature, top_p: +settings.topP };
@@ -553,6 +555,7 @@
           if (data === '[DONE]') break outer;
           let j; try { j = JSON.parse(data); } catch { continue; }
           if (j.error) throw new Error(j.error.message || 'Generation failed');
+          if (j.usage?.completion_tokens) realTokens = j.usage.completion_tokens;
           const delta = j.choices?.[0]?.delta?.content;
           if (delta) {
             if (!firstAt) firstAt = performance.now();
@@ -573,7 +576,10 @@
       if (!reply.content && !reply.error) reply.error = 'Stopped before the model replied.';
       if (firstAt && chunks) {
         const secs = (performance.now() - firstAt) / 1000;
-        reply.stats = `${chunks} tok · ${(chunks / Math.max(secs, 0.001)).toFixed(1)} tok/s · first token ${((firstAt - started) / 1000).toFixed(1)}s`;
+        // Servers may send several tokens per chunk: prefer their real count, else estimate (~4 chars/token).
+        const tok = realTokens || Math.max(chunks, Math.round(reply.content.length / 4));
+        const approx = realTokens ? '' : '~';
+        reply.stats = `${approx}${tok} tok · ${approx}${(tok / Math.max(secs, 0.001)).toFixed(1)} tok/s · first token ${((firstAt - started) / 1000).toFixed(1)}s`;
       }
       chat.updated = Date.now(); saveChats(); renderChatList();
       const stick = nearBottom();
@@ -601,7 +607,8 @@
       const res = await fetch(`${root}/healthz`, { signal: ctl.signal }); clearTimeout(t);
       const h = await res.json();
       serverReady = !!h.ready; modelId = h.model || null;
-      if (h.ready) setStatus('ok', `${h.model}${h.busy ? ' · busy' : ''}`);
+      if (h.ready && h.auth && !settings.apiKey) setStatus('warn', `${h.model} · enter the API key in Settings`);
+      else if (h.ready) setStatus('ok', `${h.model}${h.busy ? ' · busy' : ''}`);
       else setStatus('warn', 'Connected · no model loaded');
     } catch {
       // Fallback for other OpenAI-compatible servers without /healthz

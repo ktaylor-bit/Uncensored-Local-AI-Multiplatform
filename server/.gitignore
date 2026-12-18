@@ -1,0 +1,4 @@
+build/
+dist/
+.dart-sdk/
+.dart_tool/
