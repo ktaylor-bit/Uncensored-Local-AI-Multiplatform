@@ -139,7 +139,10 @@ elif [ -n "$WEB_NAME" ]; then
   cat > "$APP/announce-name.sh" <<'SCRIPT'
 #!/bin/sh
 # Announces LOCAL_AI_NAME.local -> this server's LAN address. systemd restarts it if it exits.
-ip="$(hostname -I 2>/dev/null | awk '{print $1}')"
+# Use the address of the interface that carries the default route (the LAN one),
+# not just the first address: Docker, VPNs and bridges add others.
+ip="$(ip -4 route get 1.1.1.1 2>/dev/null | awk '{for (i = 1; i < NF; i++) if ($i == "src") { print $(i + 1); exit }}')"
+[ -n "$ip" ] || ip="$(hostname -I 2>/dev/null | awk '{print $1}')"
 [ -n "$ip" ] || { echo "No network address yet"; exit 1; }
 echo "Announcing $LOCAL_AI_NAME.local -> $ip"
 exec avahi-publish -a -R "$LOCAL_AI_NAME.local" "$ip"
@@ -171,7 +174,8 @@ systemctl daemon-reload
 systemctl enable --now "$SVC"
 if [ -n "$WEB_NAME" ] && [ "$SAME_AS_HOST" -eq 0 ]; then systemctl enable "$NAME_SVC" && systemctl restart "$NAME_SVC"; fi
 
-IP="$(hostname -I 2>/dev/null | awk '{print $1}')"
+IP="$(ip -4 route get 1.1.1.1 2>/dev/null | awk '{for (i = 1; i < NF; i++) if ($i == "src") { print $(i + 1); exit }}')"
+[ -n "$IP" ] || IP="$(hostname -I 2>/dev/null | awk '{print $1}')"
 PORT="$(sed -n 's/^PORT=//p' "$CONF")"
 SUFFIX=":${PORT:-4891}"; [ "$PORT" = "80" ] && SUFFIX=""
 echo
