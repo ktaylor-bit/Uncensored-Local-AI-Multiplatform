@@ -153,6 +153,10 @@ curl -N http://127.0.0.1:4891/v1/chat/completions \
 
 > **API Key:** Use `local` for any client that requires a non-empty key value.
 
+### Web Chat UI
+
+Open [`webui/index.html`](webui/) in any browser to chat with the model through the Local API Server, from the same device or from a computer on the same network. See [webui/README.md](webui/README.md).
+
 ---
 
 ## Roadmap
