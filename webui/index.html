@@ -267,6 +267,7 @@
 
   // ── State ───────────────────────────────────────────────
   let settings = { ...DEFAULTS, ...load(STORE_SETTINGS, {}) };
+  settings.apiKey = cleanKey(settings.apiKey || ''); // fixes keys saved before cleanKey existed
   let chats = load(STORE_CHATS, []);
   let activeId = localStorage.getItem(STORE_ACTIVE);
   let controller = null;       // AbortController while generating
@@ -508,7 +509,11 @@
   }
 
   function buildMessages(chat) {
-    const hist = chat.messages.filter((m) => !m.error).slice(-settings.history).map(({ role, content }) => ({ role, content }));
+    // Leave out failed turns: an error reply AND the message that caused it. Keeping the
+    // message alone would put two user messages in a row, which Gemma and others reject.
+    const ok = chat.messages.filter((m, i, all) => !m.error && !(m.role === 'user' && all[i + 1]?.error));
+    let hist = ok.slice(-settings.history).map(({ role, content }) => ({ role, content }));
+    while (hist.length && hist[0].role !== 'user') hist.shift(); // history window must start with the user
     if (settings.system.trim()) hist.unshift({ role: 'system', content: settings.system.trim() });
     return hist;
   }
@@ -538,6 +543,7 @@
       if (!res.ok) {
         let msg = `HTTP ${res.status}`;
         try { const j = await res.json(); msg = j.error?.message || msg; } catch {}
+        if (res.status === 401) msg = 'Wrong API key. Open Settings (sliders icon, top right) and paste only the letters and numbers after LOCAL_AI_API_KEY= on the server.';
         if (res.status === 429) msg += ' (the app is already generating; wait for it to finish)';
         throw new Error(msg);
       }
@@ -607,7 +613,13 @@
       const res = await fetch(`${root}/healthz`, { signal: ctl.signal }); clearTimeout(t);
       const h = await res.json();
       serverReady = !!h.ready; modelId = h.model || null;
+      let keyOk = true;
+      if (h.ready && h.auth && settings.apiKey) {
+        const r = await fetch(`${settings.baseUrl}/models`, { headers: { Authorization: `Bearer ${settings.apiKey}` } });
+        keyOk = r.status !== 401;
+      }
       if (h.ready && h.auth && !settings.apiKey) setStatus('warn', `${h.model} · enter the API key in Settings`);
+      else if (!keyOk) setStatus('err', 'Wrong API key · fix it in Settings');
       else if (h.ready) setStatus('ok', `${h.model}${h.busy ? ' · busy' : ''}`);
       else setStatus('warn', 'Connected · no model loaded');
     } catch {
@@ -631,10 +643,14 @@
     S.temp.value = settings.temperature; S.topp.value = settings.topP; S.max.value = settings.maxTokens; S.ctx.value = settings.history;
     $('#v-temp').textContent = (+settings.temperature).toFixed(2); $('#v-topp').textContent = (+settings.topP).toFixed(2); $('#v-ctx').textContent = settings.history + ' msgs';
   }
+  // People often paste the whole config line (LOCAL_AI_API_KEY=abc…) or add quotes/spaces.
+  function cleanKey(k) {
+    return k.trim().replace(/^.*API_KEY\s*=\s*/i, '').replace(/^Bearer\s+/i, '').replace(/^["']|["']$/g, '').replace(/\s+/g, '');
+  }
   function readSettings() {
     const urlChanged = S.url.value.trim().replace(/\/+$/, '') !== settings.baseUrl;
     settings = {
-      baseUrl: S.url.value.trim().replace(/\/+$/, '') || DEFAULTS.baseUrl, apiKey: S.key.value.trim(), system: S.system.value,
+      baseUrl: S.url.value.trim().replace(/\/+$/, '') || DEFAULTS.baseUrl, apiKey: cleanKey(S.key.value), system: S.system.value,
       temperature: +S.temp.value, topP: +S.topp.value, maxTokens: Math.max(0, parseInt(S.max.value) || 0), history: +S.ctx.value,
     };
     saveSettings(); fillSettings();

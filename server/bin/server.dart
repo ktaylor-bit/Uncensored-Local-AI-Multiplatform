@@ -421,7 +421,10 @@ class ApiServer {
     }
     final raw = body['messages'];
     if (raw is! List || raw.isEmpty) throw _BadRequest('`messages` must be a non-empty array.', 'messages');
-    final messages = raw.map(_parseMessage).toList();
+    final messages = _normalize(raw.map(_parseMessage).toList());
+    if (messages.every((m) => m.role == LlamaChatRole.system)) {
+      throw _BadRequest('`messages` must include a user message.', 'messages');
+    }
     if (defaultSystemPrompt.isNotEmpty && messages.every((m) => m.role != LlamaChatRole.system)) {
       messages.insert(0, LlamaChatMessage.fromText(role: LlamaChatRole.system, text: defaultSystemPrompt));
     }
@@ -446,6 +449,31 @@ class ApiServer {
     final stream = body['stream'];
     if (stream != null && stream is! bool) throw _BadRequest('`stream` must be a boolean.', 'stream');
     return _ChatRequest(messages, params, stream == true);
+  }
+
+  /// Many chat templates (Gemma, Mistral, Llama 2) reject a conversation that
+  /// does not strictly alternate user/assistant, e.g. after a client keeps a
+  /// user message whose reply failed. Make any reasonable history acceptable:
+  /// system messages first (merged), no assistant turns before the first user
+  /// turn, and back-to-back user or assistant messages merged into one.
+  List<LlamaChatMessage> _normalize(List<LlamaChatMessage> input) {
+    final system = input.where((m) => m.role == LlamaChatRole.system).map((m) => m.content).where((c) => c.trim().isNotEmpty).toList();
+    final out = <LlamaChatMessage>[
+      if (system.isNotEmpty) LlamaChatMessage.fromText(role: LlamaChatRole.system, text: system.join('\n\n')),
+    ];
+    var seenUser = false;
+    for (final m in input) {
+      if (m.role == LlamaChatRole.system) continue;
+      if (m.role == LlamaChatRole.user) seenUser = true;
+      if (!seenUser) continue; // assistant/tool turns before any user turn
+      final last = out.isEmpty ? null : out.last;
+      if (last != null && last.role == m.role && (m.role == LlamaChatRole.user || m.role == LlamaChatRole.assistant)) {
+        out[out.length - 1] = LlamaChatMessage.fromText(role: m.role, text: '${last.content}\n\n${m.content}');
+      } else {
+        out.add(m);
+      }
+    }
+    return out;
   }
 
   LlamaChatMessage _parseMessage(Object? raw) {
