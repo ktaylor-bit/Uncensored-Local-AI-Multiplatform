@@ -38,6 +38,7 @@ MODEL=gemma-2-2b-abliterated
 
 # 0.0.0.0 = reachable from your LAN. 127.0.0.1 = this machine only.
 HOST=0.0.0.0
+# PORT=80 lets you drop the port from the address (http://<name>.local/).
 PORT=4891
 
 # Context window in tokens. Bigger uses more RAM.
@@ -71,6 +72,9 @@ EnvironmentFile=$CONF
 ExecStart=$APP/bin/server --model \${MODEL} --models-dir $DATA/models --host \${HOST} --port \${PORT} --ctx \${CTX} --threads \${THREADS} --backend \${BACKEND} --gpu-layers \${GPU_LAYERS}
 Restart=on-failure
 RestartSec=5
+# Lets PORT=80 work (so addresses need no :port) without running as root.
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE
 NoNewPrivileges=true
 ProtectSystem=strict
 ProtectHome=true
@@ -86,9 +90,11 @@ systemctl enable --now "$SVC"
 
 IP="$(hostname -I 2>/dev/null | awk '{print $1}')"
 PORT="$(sed -n 's/^PORT=//p' "$CONF")"
+SUFFIX=":${PORT:-4891}"; [ "$PORT" = "80" ] && SUFFIX=""
 echo
 echo "Installed and started. The first start downloads the model, which can take a while."
 echo "  Follow progress:  sudo journalctl -u $SVC -f"
 echo "  Settings:         sudo nano $CONF   then   sudo systemctl restart $SVC"
-echo "  Web chat:         http://${IP:-<server-ip>}:${PORT:-4891}/"
+echo "  Web chat:         http://${IP:-<server-ip>}$SUFFIX/"
+systemctl is-active --quiet avahi-daemon 2>/dev/null && echo "                    http://$(hostname).local$SUFFIX/" || true
 echo "  API key:          sudo grep API_KEY $CONF"

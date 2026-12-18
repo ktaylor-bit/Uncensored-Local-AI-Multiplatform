@@ -103,11 +103,13 @@ Future<void> main(List<String> argv) async {
   );
   final http = await server.start(args['host'] as String, port);
 
+  final suffix = port == 80 ? '' : ':$port'; // browsers assume port 80
   _log('Listening on http://${args['host']}:$port');
   for (final ip in await _lanAddresses()) {
-    _log('  Web chat:  http://$ip:$port/');
-    _log('  API base:  http://$ip:$port/v1');
+    _log('  Web chat:  http://$ip$suffix/');
+    _log('  API base:  http://$ip$suffix/v1');
   }
+  _log('  By name:   http://${Platform.localHostname}.local$suffix/  (needs avahi-daemon on this server)');
   if (server.apiKey != null) _log('API key required on /v1 routes.');
 
   Future<void> shutdown(ProcessSignal s) async {
@@ -216,7 +218,10 @@ class ApiServer {
     try {
       server = await HttpServer.bind(host, port);
     } on SocketException catch (e) {
-      _die('Cannot listen on $host:$port: ${e.osError?.message ?? e.message}. Is another server already using the port? Try --port.');
+      final hint = port < 1024 && e.osError?.errorCode == 13
+          ? 'Ports below 1024 need permission: run via install.sh (the service is allowed), or use a port like 4891.'
+          : 'Is another program already using the port? Try --port.';
+      _die('Cannot listen on $host:$port: ${e.osError?.message ?? e.message}. $hint');
     }
     server.autoCompress = false;
     server.listen((req) => _handle(req).catchError((Object e) => _log('Request error: $e')));
